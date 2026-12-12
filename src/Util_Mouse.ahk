@@ -136,15 +136,8 @@ moveWindow(){
 changeWindowSize(){
 	try{
 		; Grab成功判定
-		grabSuccess := 0
-
-		; アクティブウィンドウの左上(x=0,y=0)に即時(=0)移動し、カーソル変化が起きるまでSleep()
-		MouseMove(0, 0, 0)
-		Sleep(5)
-
-		; カーソルが左上-右下の矢印になっている場合、成功
-		if(A_Cursor = "SizeNWSE")
-			grabSuccess := 1
+		; 左上(x=0,y=0)を判定し、成功した場合だけ移動
+		grabSuccess := MouseMove_NWSE(0, 0)
 
 		; ここまでの処理でうまく掴めてない場合、試行錯誤を実施
 		if(!grabSuccess)
@@ -172,22 +165,27 @@ changeWindowSize(){
 			;ポイント調整:X(-offset ~ loopXMax-offset)
 			Loop loopXMax {
 				x := A_Index - offset
-				MouseMove(x, 30, 0)
-				if ((A_Cursor = "SizeWE") && (xMatchStart = 9999)){
+				hit := WindowHitTest(x, 30)
+				if ((hit = 10) && (xMatchStart = 9999)){
 					xMatchStart := x
 				}else if (xMatchStart != 9999){
 					x := (x + xMatchStart)/2
 					break
 				}
 			}
+
 			;ポイント調整:Y(offset-loopYMax ~ offset)
 			Loop loopYMax {
 				y := offset - A_Index
-				MouseMove(x, y, 0)
-				if ( A_Cursor = "SizeNWSE")
+				grabSuccess := MouseMove_NWSE(x, y)
+				if(grabSuccess)
 					break
 			}
 		}
+
+		; 見つからなかった場合は操作しない
+		if(!grabSuccess)
+			return
 
 		; GrabWindow操作を実施
 		Send("{LButton Down}")
@@ -197,17 +195,35 @@ changeWindowSize(){
 
 	}catch{
 		ToolTip("Error in changeWindowSize()"), SetTimer(() => ToolTip(), -3000)
-		logger("Error in changeWindowSize() : " . A_ThisFunc(), "ERROR")
+		logger("Error in changeWindowSize()", "ERROR")
 	}
 }
 
+; 左上のサイズ変更枠だった場合だけ、マウスを移動
 MouseMove_NWSE(x,y){
-	MouseMove(x, y, 0)
-	Sleep(5)
-	if(A_Cursor = "SizeNWSE")
-		return 1
-	else
+	if(WindowHitTest(x, y) != 13)
 		return 0
+
+	MouseMove(Round(x), Round(y), 0)
+	Sleep(5)
+	return 1
+}
+
+; クライアント相対座標を画面座標へ変換して問い合わせ
+; 10 = 左のサイズ変更枠
+; 13 = 左上のサイズ変更枠
+WindowHitTest(x,y){
+	hwnd := WinExist("A")
+	WinGetClientPos(&clientX, &clientY, , , "ahk_id " hwnd)
+
+	screenX := Round(clientX + x)
+	screenY := Round(clientY + y)
+	point := (screenX & 0xFFFF) | ((screenY & 0xFFFF) << 16)
+
+	return SendMessage(
+		0x0084, 0, point, , "ahk_id " hwnd,
+		, , , 100
+	)
 }
 
 ; マウスジグラー
