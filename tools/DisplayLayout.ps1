@@ -257,6 +257,63 @@ function Get-DisplayMode([string]$deviceName) {
     return $mode
 }
 
+function Set-MaxDisplayRefreshRate {
+    foreach ($display in @(Get-DisplayDevices)) {
+        $deviceName = $display.DeviceName
+        $current = Get-DisplayMode $deviceName
+        $maxHz = 0
+
+        for ($index = 0; ; $index++) {
+            $candidate = [DisplayLayout.DevMode]::new()
+            $candidate.dmSize = $current.dmSize
+            if (-not [DisplayLayout.Native]::EnumDisplaySettingsEx(
+                $deviceName, $index, [ref]$candidate, 0
+            )) { break }
+
+            # 現在の解像度・色深度・向き・走査方式を維持する
+            if ($candidate.dmPelsWidth -ne $current.dmPelsWidth -or
+                $candidate.dmPelsHeight -ne $current.dmPelsHeight -or
+                $candidate.dmBitsPerPel -ne $current.dmBitsPerPel -or
+                $candidate.dmDisplayOrientation -ne $current.dmDisplayOrientation -or
+                $candidate.dmDisplayFlags -ne $current.dmDisplayFlags) {
+                continue
+            }
+
+            if ($candidate.dmDisplayFrequency -gt $maxHz) {
+                $maxHz = $candidate.dmDisplayFrequency
+            }
+        }
+
+        if ($maxHz -le 1) {
+            throw "対応リフレッシュレートを取得できません: $deviceName"
+        }
+        if ($current.dmDisplayFrequency -eq $maxHz) { continue }
+
+        $current.dmDisplayFrequency = $maxHz
+        $current.dmFields = 0x400000 # DM_DISPLAYFREQUENCY
+
+        # 適用可能か検証する
+        $result = [DisplayLayout.Native]::ChangeDisplaySettingsEx(
+            $deviceName, [ref]$current, [IntPtr]::Zero, 2, [IntPtr]::Zero
+        ) # CDS_TEST
+        if ($result -ne 0) {
+            throw "${deviceName}: ${maxHz}Hzを設定できません (コード: $result)"
+        }
+
+        $result = [DisplayLayout.Native]::ChangeDisplaySettingsEx(
+            $deviceName, [ref]$current, [IntPtr]::Zero, 1, [IntPtr]::Zero
+        ) # CDS_UPDATEREGISTRY
+        if ($result -ne 0) {
+            throw "${deviceName}: ${maxHz}Hzの適用に失敗しました (コード: $result)"
+        }
+
+        $actual = Get-DisplayMode $deviceName
+        if ($actual.dmDisplayFrequency -ne $maxHz) {
+            throw "${deviceName}: 適用後の値が${maxHz}Hzと一致しません。"
+        }
+    }
+}
+
 function Wait-DisplayTopology([int]$expectedCount) {
     $active = @()
     $lastError = $null
@@ -348,6 +405,7 @@ $perform = {
     param([scriptblock]$action)
     try {
         & $action
+        Set-MaxDisplayRefreshRate
         $window.Close()
     } catch {
         [System.Windows.MessageBox]::Show($_.Exception.Message, 'Display Layout', 'OK', 'Error') | Out-Null
@@ -367,7 +425,7 @@ $window.FindName('LandscapeButton').Add_Click({
     & $perform { Set-DisplayOrientation 0 }
 })
 $window.FindName('PortraitFlippedButton').Add_Click({
-    & $perform { Set-DisplayOrientation 3 }
+    & $perform { Set-DisplayOrientation 1 }
 })
 
 $window.ShowDialog() | Out-Null
